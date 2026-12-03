@@ -26,11 +26,17 @@ FLDT staking is the registration path for node operators; it locks FLDT tokens t
 | `execute_scheduled` | Batcher executes a scheduled transaction after its execution time |
 | `stake_fldt` | Stake FLDT tokens to become an Aquarium node operator |
 
+The [consumption skill](./SKILL.md) tells an assistant how to prepare each of these transactions.
+
+### Documented operation
+
+`create_babel_tank` is this protocol's documented operation. [`invoke-args/create_babel_tank.json`](./invoke-args/create_babel_tank.json) is the argument shape used on mainnet.
+
 ## Important considerations
 
 - **Tank creation is script-free.** `create_babel_tank` and `create_scheduled_tank` are plain payments with inline datums — no validators execute.
 - **Oracle validation via withdrawal.** `consume_oracle` uses a withdrawal-based oracle (0 ADA withdrawal with a redeemer). The oracle redeemer currently supports Charli3 price feeds.
-- **Raw CBOR datums for tank creation.** Tank-creation transactions use raw CBOR for the datum (`tank_datum_cbor`) because the `TankDatum` type contains nested lists, optional types, and on-chain `Address` structures that are too complex to pass as individual parameters.
+- **Tank datums built from key hashes.** Tank-creation transactions build the `TankDatum` from the owner's payment and stake key hashes, with an empty accepted-token list and whitelist; they cannot set accepted tokens.
 - **Oracle datum not readable via `datum_is`.** The Charli3 oracle provider datum uses a Map-based CBOR format (`Constr(0, [Constr(2, [Map {...}])])`) that tx3 types cannot model (they require positional constructor fields). Oracle values must still be passed as individual params.
 - **Reference inputs ordering.** `consume_oracle` relies on multiple reference inputs (oracle provider, oracle contract, staker, parameters NFT, tank ref script). Their indices in the transaction must match the redeemer fields.
 - **Staker redeemer.** `stake_fldt` uses a raw CBOR redeemer (`staker_redeemer_cbor`) due to tx3 limitations on custom types as parameters.
@@ -45,7 +51,9 @@ Several values must be prepared off-chain before invoking transactions.
 
 | Parameter | Source |
 |---|---|
-| `tank_datum_cbor: Bytes` | Full `TankDatum` serialised as raw CBOR by the caller. The type contains nested lists, optional types, and on-chain `Address` structures too complex to pass as individual parameters. |
+| `owner_payment_hash: Bytes`, `owner_stake_hash: Bytes` | Payment and stake key hashes of the tank owner's address. |
+| `empty_bytes: Bytes` | Always the empty byte string. |
+| `TankUserAddr` (party) | The tank validator address carrying the owner's stake key. |
 
 ### `consume_oracle`
 
