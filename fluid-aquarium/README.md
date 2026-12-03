@@ -26,7 +26,7 @@ FLDT staking is the registration path for node operators; it locks FLDT tokens t
 | `execute_scheduled` | Batcher executes a scheduled transaction after its execution time |
 | `stake_fldt` | Stake FLDT tokens to become an Aquarium node operator |
 
-The [consumption skill](./SKILL.md) tells an assistant how to prepare each of these transactions.
+The [consumption skill](./SKILL.md) tells an assistant how to prepare each of these transactions, or why it cannot yet.
 
 ### Documented operation
 

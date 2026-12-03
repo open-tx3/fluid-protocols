@@ -1,6 +1,6 @@
 ---
 name: fluid-aquarium
-description: Prepares unsigned FluidTokens Aquarium transactions that create and withdraw babel-fee and scheduled-payment tanks or let a tank owner's own bot pay a fee in tokens from that tank, and explains the node transactions it cannot prepare; use when the user wants to open or reclaim an Aquarium tank, schedule a time-locked ADA payment, pay a fee in tokens from their own tank, or asks about executing scheduled payments or staking FLDT to run a node.
+description: Prepares unsigned FluidTokens Aquarium transactions that create and withdraw babel-fee and scheduled-payment tanks, and explains the bot and node transactions it cannot prepare; use when the user wants to open or reclaim an Aquarium tank, schedule a time-locked ADA payment, or asks about paying fees in tokens from a tank, executing scheduled payments or staking FLDT to run a node.
 license: Apache-2.0
 revision: 1
 dependencies:
@@ -9,7 +9,7 @@ dependencies:
     required_for: [create_babel_tank, create_scheduled_tank, withdraw_tank, consume_oracle, execute_scheduled, stake_fldt]
   - id: owner-key-hashes
     description: The 28-byte payment key hash and stake key hash inside the owner's address (the tank owner's, or for stake_fldt the node owner's), as hex, decoded from that address or given by the user.
-    required_for: [create_babel_tank, create_scheduled_tank, stake_fldt]
+    required_for: [create_babel_tank, create_scheduled_tank, withdraw_tank, stake_fldt]
   - id: tank-address
     description: The tank validator's address that carries the tank owner's stake key, as bech32, built from the deployment's tank script and the owner's stake key hash or given by the user.
     required_for: [create_babel_tank, create_scheduled_tank, consume_oracle]
@@ -50,8 +50,8 @@ The protocol has six transactions:
 - `create_scheduled_tank`: lock ADA in a new tank that pays its owner a
   scheduled amount after an execution time.
 - `withdraw_tank`: the owner takes a tank's whole balance back.
-- `consume_oracle`: spend part of a babel-fee tank, paying in a token at the
-  oracle price; a bot's transaction that works only on the bot's own tank.
+- `consume_oracle`: a bot spends part of a babel-fee tank, paying in a
+  token at the oracle price; you cannot prepare it.
 - `execute_scheduled`: an Aquarium node executes a scheduled tank whose time
   has passed; you cannot prepare it.
 - `stake_fldt`: lock FLDT and mint the staker NFT that registers an Aquarium
@@ -59,9 +59,9 @@ The protocol has six transactions:
 
 Each transaction is prepared unsigned. You never sign or submit it.
 
-`execute_scheduled` and `stake_fldt` cannot currently be prepared so that
-the validators accept them; their subsections say why. Explain them when
-asked, and never prepare them.
+`consume_oracle`, `execute_scheduled` and `stake_fldt` cannot currently be
+prepared so that the validators accept them; their subsections say why.
+Explain them when asked, and never prepare them.
 
 ## Before you start
 
@@ -71,26 +71,22 @@ asked, and never prepare them.
      subsection).
    - "Schedule", "pay later" or "time-lock a payment": `create_scheduled_tank`.
    - "Get my ADA back", "close" or "withdraw" a tank: `withdraw_tank`.
-   - "Pay the fee in tokens" from the user's own tank, as its bot:
-     `consume_oracle`.
+   - "Pay a fee in tokens" from a tank, or "run a babel-fee bot":
+     `consume_oracle`. Explain it and stop.
    - "Execute" or "run" a scheduled tank, as a node: `execute_scheduled`.
      Explain it and stop.
    - "Stake FLDT", "become a node" or "register a node": `stake_fldt`.
      Explain it and stop.
    If none fits, say which operations this protocol offers and stop.
-2. `consume_oracle` is an operator transaction. Prepare it only when the
-   user says they run a babel-fee bot from the tank owner's own address and
-   can supply the values its subsection names. Otherwise explain what the
-   transaction is for and stop.
-3. Check every address the user gives against the deployment's network,
+2. Check every address the user gives against the deployment's network,
    which the consumer states. When an address belongs to a different
    network, say so, ask for an address on the deployment's network, and
    stop until you have one.
-4. The User and Batcher parties must be base addresses with a payment key
+3. The User and Batcher parties must be base addresses with a payment key
    and a stake key. A stake (reward) address cannot pay; an address without
    a stake key cannot own a tank. Ask for the base address instead.
-5. Read the tank, oracle and registration values each subsection names
-   from the chain before preparing, and show the user what you read.
+4. Read the tank values each subsection names from the chain before
+   preparing, and show the user what you read.
 
 ## Units
 
@@ -163,9 +159,10 @@ they still want to lock ADA in it, and prepare only if they say yes.
   exactly, so it cannot be topped up to the ledger's minimum output; a
   smaller amount makes a tank no node can execute until the owner
   withdraws it. Tell the user why when they ask for less.
-- Executing the tank pays out exactly `scheduled_ada` and `reward_ada` from
-  the whole tank, so set `tank_ada` to their sum, and tell the user when
-  they ask for a different amount.
+- Set `tank_ada` to the sum of `scheduled_ada` and `reward_ada`. A node
+  executing the tank pays out exactly those two amounts, and this
+  protocol's execution balances only when the tank holds nothing more (see
+  `execute_scheduled`). Tell the user when they ask for a different amount.
 
 The scheduled payment goes to the owner's own address, the datum's
 destination; this transaction cannot pay anyone else. Tell the user so.
@@ -173,10 +170,10 @@ destination; this transaction cannot pay anyone else. Tell the user so.
 ### `withdraw_tank`
 
 - `User` (party): the tank owner's own address (dependency
-  `wallet-address`). It signs, so it must be the address whose key hashes
-  are in the tank datum's owner. It also needs at least 5 ADA plus the fee
-  to spend, and a separate output of at least 5 ADA holding no tokens, for
-  collateral.
+  `wallet-address`). It signs, so its payment and stake key hashes must be
+  the tank datum's owner hashes (dependency `owner-key-hashes`). It also
+  needs at least 5 ADA plus the fee to spend, and a separate output of at
+  least 5 ADA holding no tokens, for collateral.
 - `tank_utxo`: the tank's output reference (dependency `tank-utxo`). Read
   the tank from the chain and confirm with the user that its datum names
   them as owner. The whole tank balance and the spent input go back to
@@ -184,26 +181,27 @@ destination; this transaction cannot pay anyone else. Tell the user so.
 
 ### `consume_oracle`
 
-This transaction sends the owner's token payment to `User`, while the tank
-validator requires that payment to go to the tank owner. So it works only
-when the bot's own address is the tank owner. Read the tank datum before
-preparing: `User` must carry exactly the owner's payment key hash and stake
-key hash. When it does not, tell the user this transaction can only serve
-a tank their own address owns, and stop. The tank's accepted-token list
-must also hold the paying token; a tank made by `create_babel_tank` holds
-none and cannot be consumed.
+Do not prepare this transaction. Here the bot's own input pays both the
+fee and the destination output, and the tank's ADA goes back to the tank
+and to the owner payment, so the tank pays for nothing. The tank validator
+requires each consumption to use at least 0.3 ADA of the tank, so it
+rejects every such transaction, whatever amounts are passed. Tell the user
+that this interface cannot yet prepare a valid tank consumption, and stop.
 
-- `User` (party): the bot's own address, which is the tank owner's address
-  (dependency `wallet-address`). It provides `payment_token_qty` of the
-  paying token, `dest_ada` and the fee, receives the owner payment, the
-  destination output and change, and signs. It needs a token-free output
-  of at least 5 ADA for collateral.
+Its parameters, for when the user asks what it would need:
+
+- `User` (party): the bot's own address (dependency `wallet-address`). It
+  provides `payment_token_qty` of the paying token, `dest_ada` and the fee,
+  receives the owner payment, the destination output and change, and
+  signs. The validator also requires the owner payment to reach the tank
+  owner, so only the owner's own bot could use it.
 - `TankUserAddr` (party): the address of the tank being consumed
   (dependency `tank-address`); `tank_return_ada` goes back to it with the
   same datum.
-- `tank_utxo`: the babel-fee tank (dependency `tank-utxo`).
-- `paying_token_idx`: the paying token's position in the tank datum's
-  accepted-token list.
+- `tank_utxo`: the babel-fee tank (dependency `tank-utxo`). Its datum's
+  accepted-token list must hold the paying token; a tank made by
+  `create_babel_tank` holds none.
+- `paying_token_idx`: the paying token's position in that list.
 - `payment_token_policy`, `payment_token_name` (hex): the paying token; it
   must be the token at `paying_token_idx` and the token the oracle feed
   prices.
@@ -213,20 +211,14 @@ none and cannot be consumed.
   `oracle_valid_to`: copied from that feed; the current time must fall
   inside its validity window.
 - `oracle_provider_idx`, `oracle_idx`, `ref_params_idx`: positions among the
-  transaction's five reference inputs sorted by transaction hash, then
-  output index. Those inputs are the deployment's `tank_ref`, `params_ref`,
-  `oracle_feed_ref` and `oracle_contract_ref`, and `oracle_provider_ref`;
-  `oracle_provider_idx` is the position of `oracle_provider_ref`,
-  `oracle_idx` of `oracle_feed_ref` and `ref_params_idx` of `params_ref`.
-- `input_tank_idx`: always `0`. The validator counts only the tank inputs,
-  and this transaction spends one tank whose return and payment outputs
-  come first. Never set another value.
+  transaction's five reference inputs (`tank_ref`, `params_ref`,
+  `oracle_feed_ref`, `oracle_contract_ref` and `oracle_provider_ref`)
+  sorted by transaction hash, then output index.
+- `input_tank_idx`: `0`, since the validator counts only tank inputs and
+  the transaction spends one tank.
 - `tank_return_ada`, `payment_ada`, `payment_token_qty`, `dest_ada`
   (lovelace, then base units): the bot computes these from the tank and the
-  oracle price. Ask the user for them; the tank validator rejects amounts
-  that do not match the oracle rate, and you cannot check that rate
-  yourself. `tank_return_ada` plus `payment_ada` must equal the tank's ADA,
-  since the transaction spends the whole tank.
+  oracle price.
 
 ### `execute_scheduled`
 
@@ -302,16 +294,14 @@ Its parameters, for when the user asks what it would need:
   that tank from the chain. Please give me its transaction hash and output
   index, and its datum, from the app or chain explorer for this
   deployment."
-- `oracle-feed`: read it from the chain. When you cannot, say: "I can't
-  read the current oracle price, and a stale price makes the transaction
-  fail. I can't prepare this until the feed values are available."
-- `node-registration`, `staker-address`, `bot-stake-key-hash`,
-  `staker-redeemer`: the node operator supplies them, read from their
-  node's registration and tooling or built from its addresses. They serve
-  only `execute_scheduled` and `stake_fldt`, which you never prepare, so do
-  not collect them. Whether or not the operator has them, say: "I can't
-  prepare this node transaction here: this interface can't yet encode it
-  in the form the Aquarium validators accept, even with those values."
+- `oracle-feed`, `node-registration`, `staker-address`,
+  `bot-stake-key-hash`, `staker-redeemer`: the bot or node operator
+  supplies them, read from the chain, their node's registration and
+  tooling, or built from its addresses. They serve only `consume_oracle`,
+  `execute_scheduled` and `stake_fldt`, which you never prepare, so do not
+  collect them. Whether or not the operator has them, say: "I can't prepare
+  this bot or node transaction here: this interface can't yet build it in
+  the form the Aquarium validators accept, even with those values."
 
 You cannot see balances either. If preparation fails with
 `insufficient_funds` or `input_not_resolved`, say: "Your address doesn't
@@ -328,37 +318,31 @@ decoded from those exact bytes. Tell the user what the summary shows:
   runs and nothing is minted.
 - `withdraw_tank`: the tank and the user's input spent, everything back to
   the user, the user as required signer.
-- `consume_oracle`: the tank spent and returned with `tank_return_ada`, the
-  owner payment and destination outputs to the user's own address, the
-  oracle withdrawal of 0 ADA and a validity window of 300 slots.
 
-You never prepare `execute_scheduled` or `stake_fldt`, so there is no
-summary for them.
+You never prepare `consume_oracle`, `execute_scheduled` or `stake_fldt`,
+so there is no summary for them.
 
 The summary proves what these bytes would do if signed and submitted now.
-It does not prove the inputs stay unspent, that a validity window or oracle
-price is still current at signing, or that the scripts will accept the
-values you were given. Tell the user to check in their wallet, before
+It does not prove the inputs stay unspent, or that the tank validator will
+accept the withdrawal. Tell the user to check in their wallet, before
 signing, that the wallet is on the deployment's network, and that every
 address, amount and token matches what they asked for.
 
 Say plainly that nothing has been signed or submitted. The user must import
 the transaction into a wallet that signs unsigned transactions, review it,
-then sign and submit it; until then no funds move. Transactions with a
-validity window must be signed and submitted within it.
+then sign and submit it; until then no funds move.
 
 ## Do not
 
-- Do not invent or guess an address, key hash, output reference, amount,
-  index, oracle value or CBOR; read it from the chain or ask the user.
+- Do not invent or guess an address, key hash, output reference or amount;
+  read it from the chain or ask the user.
 - Do not say a transaction was sent, completed, signed or submitted. You
   prepared an unsigned transaction; only the user's wallet can sign and
   submit it.
 - Do not choose a network silently or prepare against an address from
   another network. If the network is unclear, ask.
 - Do not override a value the deployment supplies.
-- Do not prepare `execute_scheduled` or `stake_fldt`, and do not prepare
-  `consume_oracle` for a tank the user's address does not own.
+- Do not prepare `consume_oracle`, `execute_scheduled` or `stake_fldt`.
 - Do not promise that a tank will be serviced, that a scheduled payment will
   run on time, or that staking earns a return.
 - Do not ask for a seed phrase, mnemonic or private key, and refuse one if
